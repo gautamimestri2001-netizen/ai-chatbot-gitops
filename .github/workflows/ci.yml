@@ -31,10 +31,15 @@ jobs:
           kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=300s
       - name: Deploy with Argo CD (GitOps)
         run: |
-          # Use this commit and the image built above
-          sed "s|targetRevision: main|targetRevision: ${GITHUB_SHA}|" argocd.yml | kubectl apply -f -
-          kubectl patch application ai-chatbot -n argocd --type merge -p \
-            "{\"spec\":{\"source\":{\"helm\":{\"parameters\":[{\"name\":\"image.repository\",\"value\":\"ai-chatbot\"},{\"name\":\"image.tag\",\"value\":\"${GITHUB_SHA}\",\"forceString\":true}]}}}}"
+          # Deploy this commit with the image built above
+          {
+            sed "s|targetRevision: main|targetRevision: ${GITHUB_SHA}|; /^  destination:/,\$d" argocd.yml
+            printf '    helm:\n      parameters:\n'
+            printf '        - {name: image.repository, value: ai-chatbot}\n'
+            printf '        - {name: image.tag, value: "%s", forceString: true}\n' "$GITHUB_SHA"
+            sed -n '/^  destination:/,$p' argocd.yml
+          } > app-ci.yml
+          kubectl apply -f app-ci.yml
           kubectl wait --for=jsonpath='{.status.sync.status}'=Synced application/ai-chatbot -n argocd --timeout=300s
           for app in ollama chatbot prometheus grafana; do
             kubectl rollout status deployment/$app --timeout=600s
