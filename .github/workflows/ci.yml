@@ -1,0 +1,74 @@
+name: CI-CD
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Unit tests
+        run: python3 -m unittest -v
+      - name: Build Docker image
+        run: docker build -t ai-chatbot:${{ github.sha }} .
+      - name: Create Kubernetes cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: demo
+      - name: Load image and lint chart
+        run: |
+          kind load docker-image ai-chatbot:${{ github.sha }} --name demo
+          helm lint chart
+      - name: Install Argo CD
+        run: |
+          kubectl create namespace argocd
+          kubectl apply -n argocd --server-side --force-conflicts \
+            -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+          kubectl rollout status deployment/argocd-repo-server -n argocd --timeout=300s
+          kubectl rollout status deployment/argocd-redis -n argocd --timeout=300s
+          kubectl rollout status statefulset/argocd-application-controller -n argocd --timeout=300s
+      - name: Deploy with Argo CD (GitOps)
+        run: |
+          # Use this commit and the image built above
+          sed "s|targetRevision: main|targetRevision: ${GITHUB_SHA}|" argocd.yml | kubectl apply -f -
+          kubectl patch application ai-chatbot -n argocd --type merge -p \
+            "{\"spec\":{\"source\":{\"helm\":{\"parameters\":[{\"name\":\"image.repository\",\"value\":\"ai-chatbot\"},{\"name\":\"image.tag\",\"value\":\"${GITHUB_SHA}\",\"forceString\":true}]}}}}}"
+          kubectl wait --for=jsonpath='{.status.sync.status}'=Synced application/ai-chatbot -n argocd --timeout=300s
+          for app in ollama chatbot prometheus grafana; do
+            kubectl rollout status deployment/$app --timeout=600s
+          done
+      - name: Ask the AI chatbot
+        run: |
+          kubectl port-forward service/chatbot 8080:80 &
+          sleep 5
+          curl --fail --max-time 150 "http://localhost:8080/chat?q=What+is+Docker" | tee answer.json
+          grep -q '"answer"' answer.json
+      - name: Check Prometheus and Grafana
+        run: |
+          kubectl port-forward service/prometheus 9090:9090 &
+          kubectl port-forward service/grafana 3000:3000 &
+          for i in $(seq 1 30); do
+            sleep 3
+            if curl -s "http://localhost:9090/api/v1/query?query=chat_requests_total" | grep -q '"chat_requests_total"' &&
+               curl -s http://localhost:3000/api/dashboards/uid/chatbot | grep -q '"AI Chatbot"'; then
+              echo "Metrics and dashboard are working"; exit 0
+            fi
+          done
+          exit 1
+      - name: Show cluster state
+        if: always()
+        run: |
+          kubectl get applications -n argocd || true
+          kubectl get pods -A || true
+          kubectl describe pods || true
+      - name: Push image to GitHub registry
+        if: github.ref == 'refs/heads/main'
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ai-chatbot
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for TAG in "$GITHUB_SHA" latest; do
+            docker tag ai-chatbot:$GITHUB_SHA "$IMAGE:$TAG"
+            docker push "$IMAGE:$TAG"
+          done
