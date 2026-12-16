@@ -34,7 +34,8 @@ class TestChatbot(unittest.TestCase):
             with real_urlopen(self.base + path) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as error:
-            return error.code, error.read().decode()
+            with error:
+                return error.code, error.read().decode()
 
     def test_health(self):
         self.assertEqual(self.get("/health")[0], 200)

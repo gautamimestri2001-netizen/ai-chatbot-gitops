@@ -34,7 +34,7 @@ jobs:
           # Use this commit and the image built above
           sed "s|targetRevision: main|targetRevision: ${GITHUB_SHA}|" argocd.yml | kubectl apply -f -
           kubectl patch application ai-chatbot -n argocd --type merge -p \
-            "{\"spec\":{\"source\":{\"helm\":{\"parameters\":[{\"name\":\"image.repository\",\"value\":\"ai-chatbot\"},{\"name\":\"image.tag\",\"value\":\"${GITHUB_SHA}\",\"forceString\":true}]}}}}}"
+            "{\"spec\":{\"source\":{\"helm\":{\"parameters\":[{\"name\":\"image.repository\",\"value\":\"ai-chatbot\"},{\"name\":\"image.tag\",\"value\":\"${GITHUB_SHA}\",\"forceString\":true}]}}}}"
           kubectl wait --for=jsonpath='{.status.sync.status}'=Synced application/ai-chatbot -n argocd --timeout=300s
           for app in ollama chatbot prometheus grafana; do
             kubectl rollout status deployment/$app --timeout=600s
