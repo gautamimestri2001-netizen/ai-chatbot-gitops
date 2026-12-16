@@ -12,7 +12,7 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest -v
       - name: Build Docker image
-        run: docker build -t ai-chatbot:${{ github.sha }} .
+        run: docker build --provenance=false -t ai-chatbot:${{ github.sha }} .
       - name: Create Kubernetes cluster
         uses: helm/kind-action@v1
         with:
