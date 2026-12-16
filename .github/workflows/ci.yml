@@ -33,7 +33,7 @@ jobs:
         run: |
           # Deploy this commit with the image built above
           {
-            sed "s|targetRevision: main|targetRevision: ${GITHUB_SHA}|; /^  destination:/,\$d" argocd.yml
+            sed "s|targetRevision: main|targetRevision: \"${GITHUB_SHA}\"|; /^  destination:/,\$d" argocd.yml
             printf '    helm:\n      parameters:\n'
             printf '        - {name: image.repository, value: ai-chatbot}\n'
             printf '        - {name: image.tag, value: "%s", forceString: true}\n' "$GITHUB_SHA"
@@ -71,7 +71,7 @@ jobs:
       - name: Push image to GitHub registry
         if: github.ref == 'refs/heads/main'
         run: |
-          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ai-chatbot
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ai-chatbot-gitops
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           for TAG in "$GITHUB_SHA" latest; do
             docker tag ai-chatbot:$GITHUB_SHA "$IMAGE:$TAG"
